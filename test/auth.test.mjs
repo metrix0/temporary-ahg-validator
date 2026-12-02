@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
 import {activate,validate} from '../lib/auth.mjs';
-const env={AHGORA_COMPANY:'test-company',AHGORA_ENROLLMENT:'123'};
 const employee={enrollment:'123'}, company='test-company';
 const device={identity:'test-device',company,enrollment:'123'};
 const {publicKey}=generateKeyPairSync('rsa',{modulusLength:2048,publicKeyEncoding:{type:'spki',format:'pem'},privateKeyEncoding:{type:'pkcs8',format:'pem'}});
@@ -16,36 +15,36 @@ test('key activation and separate read-only checks use expected host and account
   if(url.endsWith('/getDefaultExternalInfo'))return response(info);
   assert.equal(o.method,'GET');return response({error:false,public_key:publicKey});
  };
- const a=await activate('test-key',fake,env);assert.equal(a.ok,true);
- const v=await validate(a.device,fake,env);assert.equal(v.authenticated,true);assert.equal(v.attendanceAuthentication,'not tested');assert.equal(v.punchSubmitted,false);
+ const a=await activate('test-key',fake);assert.equal(a.ok,true);
+ const v=await validate(a.device,fake);assert.equal(v.authenticated,true);assert.equal(v.attendanceAuthentication,'not tested');assert.equal(v.punchSubmitted,false);
  assert.deepEqual(calls,['activateFunctionality','getDefaultExternalInfo','getPublicKey']);
 });
 test('generic rejection never tries password or another key',async()=>{
- let n=0;const a=await activate('test-key',async()=>{n++;return response({result:false})},env);assert.equal(n,1);assert.equal(a.ok,false);assert.match(a.reason,/did not specify/);
+ let n=0;const a=await activate('test-key',async()=>{n++;return response({result:false})});assert.equal(n,1);assert.equal(a.ok,false);assert.match(a.reason,/did not specify/);
 });
-test('reject activation from wrong company or enrollment and missing explicit success',async()=>{
- for(const d of [{result:true,identity:'x',company:'wrong',employee:[employee]},{result:true,identity:'x',company,employee:[{enrollment:'999'}]},{identity:'x',company,employee:[employee]}]){
-  assert.equal((await activate('key',async()=>response(d),env)).ok,false);
- }
+test('minimal activation identity accepted, explicit rejection and missing identity rejected',async()=>{
+ const ok=await activate('key',async()=>response({identity:'x'}));
+ assert.equal(ok.ok,true);
+ for(const d of [{result:false,identity:'x'},{result:true},{}])assert.equal((await activate('key',async()=>response(d))).ok,false);
 });
 test('token alone cannot verify inactive device',async()=>{
- const v=await validate(device,async u=>u.endsWith('getDefaultExternalInfo')?response(info):response({},401),env);
+ const v=await validate(device,async u=>u.endsWith('getDefaultExternalInfo')?response(info):response({},401));
  assert.equal(v.authenticated,false);assert.equal(v.http,401);assert.equal(v.stage,'public_key');
 });
 test('wrong account, missing token or malformed key fail closed',async()=>{
  for(const d of [{...info,company:'wrong'},{...info,employee:[{enrollment:'wrong'}]},{...info,token:null}]){
-  let n=0;const v=await validate(device,async()=>{n++;return response(d)},env);assert.equal(v.authenticated,false);assert.equal(n,1);
+  let n=0;const v=await validate(device,async()=>{n++;return response(d)});assert.equal(v.authenticated,false);assert.equal(n,1);
  }
- assert.equal((await validate(device,async u=>u.endsWith('getDefaultExternalInfo')?response(info):response({public_key:'bad'}),env)).authenticated,false);
+ assert.equal((await validate(device,async u=>u.endsWith('getDefaultExternalInfo')?response(info):response({public_key:'bad'}))).authenticated,false);
 });
-test('no config, no registration and wrong stored account never send request',async()=>{
- const no=()=>{throw Error('unexpected network')};
- assert.equal((await validate(null,no,env)).authenticated,false);
- assert.equal((await activate('key',no,{})).ok,false);
- assert.equal((await validate({...device,enrollment:'wrong'},no,env)).authenticated,false);
+test('missing device and blank activation key do not send requests',async()=>{
+ let n=0;const no=()=>{n++;throw Error('unexpected network')};
+ assert.equal((await validate(null,no)).authenticated,false);
+ assert.equal((await activate('',no)).ok,false);
+ assert.equal(n,0);
 });
 test('network errors are uncertain and never retried',async()=>{
  let n=0;const fail=()=>{n++;throw Error('offline')};
- assert.equal((await activate('key',fail,env)).http,null);assert.equal(n,1);
- assert.equal((await validate(device,fail,env)).http,null);assert.equal(n,2);
+ assert.equal((await activate('key',fail)).http,null);assert.equal(n,1);
+ assert.equal((await validate(device,fail)).http,null);assert.equal(n,2);
 });
